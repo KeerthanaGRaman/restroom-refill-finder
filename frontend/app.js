@@ -51,6 +51,7 @@ const TRAVEL = {
   drive: { action: 'Drive here', verb: 'Drive', kind: 'driving', pace: 'by car' }
 };
 const SHORTLIST_SIZE = 5;
+const RESTROOM_PICK_LIMIT = 3;
 const DAY = 86_400_000;
 const state = {
   category: 'restroom',
@@ -82,6 +83,7 @@ const mapCaption = $('map-caption');
 let refreshController;
 let lookupController;
 let explanationController;
+let restroomRatingsRequest;
 let feedbackTarget;
 
 for (const element of document.querySelectorAll('[data-icon]')) element.innerHTML = icons[element.dataset.icon] || '';
@@ -121,10 +123,19 @@ function routeMinutes(route) {
   return Number.isFinite(route.duration) ? Math.max(1, Math.ceil(route.duration / 60)) : null;
 }
 
-function dateLabel(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
-  }).format(new Date(value));
+const reviewDateFormat = new Intl.DateTimeFormat(undefined, {
+  month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'
+});
+const reviewNumberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function reviewTimestamp(value) {
+  return '<time datetime="' + escapeHTML(value) + '">' + reviewDateFormat.format(new Date(value)) + '</time>';
+}
+
+function reviewCountLabel(count) {
+  return count < 1000
+    ? reviewNumberFormat.format(count)
+    : reviewNumberFormat.format(Math.floor(count / 1000) * 1000) + '+';
 }
 
 function validReport(report, category, now) {
@@ -187,11 +198,6 @@ function rankScore(entry) {
   const { route, summary } = entry;
   const travel = Number.isFinite(route.duration) ? route.duration / 60 : route.distance / 72 + .45;
   let adjustment = 0;
-  if (summary.count && state.category === 'restroom') {
-    const average = (summary.cleanliness + summary.safety) / 2;
-    const confidence = Math.min(1, summary.count / 3);
-    adjustment = Math.max(-.65, Math.min(.65, (3 - average) * .35)) * confidence;
-  }
   if (summary.condition === 'out-of-order' || summary.condition === 'busy') adjustment += 1.1;
   if (summary.condition === 'working' || summary.condition === 'quiet') adjustment -= .25;
   return travel + adjustment;
@@ -225,6 +231,25 @@ async function loadReports(ids, signal) {
   return result.reports;
 }
 
+function clearRestroomRatings() {
+  restroomRatingsRequest?.controller.abort();
+  restroomRatingsRequest = null;
+}
+
+async function loadRestroomRatings(placeId) {
+  clearRestroomRatings();
+  const request = { placeId, controller: new AbortController() };
+  restroomRatingsRequest = request;
+  try {
+    request.data = await requestAPI('/api/restroom-ratings?' + new URLSearchParams({ placeId }), {
+      signal: request.controller.signal
+    });
+  } catch {
+    request.failed = true;
+  }
+  if (restroomRatingsRequest === request) renderDetails(selectedEntry());
+}
+
 function baseRoute(origin, place, mode, travelMode) {
   const sample = mode === 'sample' && travelMode === 'walk' && !state.simulateRouterOutage
     ? getSampleRoute(origin, place) : null;
@@ -242,7 +267,13 @@ async function resolveRoute(origin, entry, travelMode, signal) {
 }
 
 function applyRanking(entries) {
-  state.entries = [...entries].sort((a, b) => rankScore(a) - rankScore(b) || a.direct - b.direct);
+  state.entries = [...entries].sort((a, b) => {
+    if (state.category === 'restroom') {
+      const cleanliness = (b.summary.cleanliness ?? 0) - (a.summary.cleanliness ?? 0);
+      if (cleanliness) return cleanliness;
+    }
+    return rankScore(a) - rankScore(b) || a.direct - b.direct;
+  });
   state.selected = state.entries.some(entry => entry.place.id === state.manualSelection)
     ? state.manualSelection : state.entries[0]?.place.id || null;
   state.explanation = null;
@@ -372,27 +403,48 @@ function rawEvidence(entry) {
   return '<details class="amenities-details"><summary>All amenities and access</summary><ul>' + rows + '</ul>' + osm + '</details>';
 }
 
+function restroomCommunity() {
+  const { data, failed } = restroomRatingsRequest;
+  if (failed) return communityWrapper('<p>Ratings are temporarily unavailable.</p>');
+  if (!data) return communityWrapper('<p>Loading ratings…</p>');
+  if (!data.count) return communityWrapper('<p>No reviews yet.</p>');
+
+  const wholeStars = Math.floor(data.average);
+  const stars = wholeStars + (data.average > wholeStars ? '+' : '') + (data.average === 1 ? ' star' : ' stars');
+  const reviewCount = reviewCountLabel(data.count);
+  const description = reviewNumberFormat.format(data.average) + ' out of 5 stars from ' +
+    reviewNumberFormat.format(data.count) + (data.count === 1 ? ' review' : ' reviews');
+  const overview = '<div class="rating-overview"><span class="rating-stars" aria-hidden="true" style="--rating-fill:' +
+    data.average * 20 + '%">★★★★★</span><strong role="img" aria-label="' + description + '" title="' + description +
+    '">' + stars + ' (' + reviewCount + ')</strong></div>';
+  const metrics = '<div class="rating-summary"><span>Cleanliness <strong>' + data.cleanliness.toFixed(1) +
+    '/5</strong></span><span>Felt safety <strong>' + data.safety.toFixed(1) + '/5</strong></span></div>';
+  const reviews = data.reviews.map(review => {
+    const average = (review.cleanliness + review.safety) / 2;
+    return '<li><div class="review-header"><strong>' + average + (average === 1 ? ' star' : ' stars') + '</strong>' +
+      reviewTimestamp(review.createdAt) + '</div><p>Cleanliness ' + review.cleanliness + '/5 · Felt safety ' +
+      review.safety + '/5</p></li>';
+  }).join('');
+  return communityWrapper(overview + metrics + '<ul class="review-list" aria-label="Latest reviews">' + reviews + '</ul>');
+}
+
 function community(entry) {
+  if (state.category === 'restroom') return restroomCommunity();
+
   const { summary, recent } = entry;
-  const isRestroom = state.category === 'restroom';
   let content = '<p>No recent visitor reports.</p>';
   if (state.reportsStatus === 'loading') content = '<p>Checking for recent reports…</p>';
   else if (state.reportsStatus === 'unavailable') content = '<p>Recent reports are temporarily unavailable.</p>';
   if (!summary.count) return communityWrapper(content);
 
   const reportLabel = summary.count + (summary.count === 1 ? ' report' : ' reports');
-  const metrics = isRestroom
-    ? '<div class="rating-summary"><span>Cleanliness <strong>' + summary.cleanliness.toFixed(1) + '/5</strong></span>' +
-      '<span>Felt safety <strong>' + summary.safety.toFixed(1) + '/5</strong></span></div>'
-    : '<span class="rating-summary"><span>Latest condition <strong>' + CONDITIONS[summary.condition] + '</strong></span></span>';
+  const metrics = '<span class="rating-summary"><span>Latest condition <strong>' + CONDITIONS[summary.condition] +
+    '</strong></span></span>';
   const latest = recent[0];
-  const history = recent.slice(0, 5).map(report => {
-    const value = isRestroom
-      ? 'Cleanliness ' + report.cleanliness + '/5 · Felt safety ' + report.safety + '/5'
-      : CONDITIONS[report.condition];
-    return '<li>' + escapeHTML(value) + ' · ' + dateLabel(report.createdAt) + '</li>';
-  }).join('');
-  content = metrics + '<p>' + reportLabel + ' · Latest ' + dateLabel(latest.createdAt) + '</p>' +
+  const history = recent.slice(0, 5).map(report =>
+    '<li>' + escapeHTML(CONDITIONS[report.condition]) + ' · ' + reviewTimestamp(report.createdAt) + '</li>'
+  ).join('');
+  content = metrics + '<p>' + reportLabel + ' · Latest ' + reviewTimestamp(latest.createdAt) + '</p>' +
     '<details class="feedback-history"><summary>Recent reports</summary><ul>' + history + '</ul></details>';
   return communityWrapper(content);
 }
@@ -433,6 +485,11 @@ function whyThisStop(entry) {
 
 function renderDetails(entry) {
   const view = state.detailsView;
+  if (entry && view === 'reviews' && state.category === 'restroom') {
+    if (restroomRatingsRequest?.placeId !== entry.place.id) loadRestroomRatings(entry.place.id);
+  } else {
+    clearRestroomRatings();
+  }
   $('nearby-places').hidden = !entry || !view;
   if (!entry || !view) {
     results.replaceChildren();
@@ -449,6 +506,10 @@ function renderDetails(entry) {
 }
 
 const FILTER_NAMES = { public: 'Public access', free: 'Free, no purchase', wheelchair: 'Wheelchair access' };
+const FILTER_HELP = {
+  public: 'Shows amenities listed as open to the public. A fee may still apply.',
+  free: 'Shows public amenities with no fee and no purchase required.'
+};
 
 function directionsURL(place, travelMode) {
   return 'https://www.google.com/maps/dir/?api=1&travelmode=' + TRAVEL[travelMode].kind + '&origin=' +
@@ -463,6 +524,29 @@ function emptyMessage() {
   return filters.length
     ? subject + ' match ' + new Intl.ListFormat('en', { type: 'conjunction' }).format(filters) + '.'
     : subject + ' were found.';
+}
+
+function restroomCleanlinessLabel(entry) {
+  const score = entry.summary.cleanliness;
+  if (score !== null) return score.toFixed(1) + '/5 cleanliness';
+  if (state.reportsStatus === 'loading') return '';
+  return state.reportsStatus === 'unavailable' ? 'Ratings unavailable' : 'No recent cleanliness rating';
+}
+
+function renderRestroomPicks(selected) {
+  if (state.category !== 'restroom') return '';
+  const picks = state.entries.slice(0, RESTROOM_PICK_LIMIT).map((entry, index) => {
+    if (entry === selected) return '';
+    const minutes = routeMinutes(entry.route);
+    const travel = minutes === null ? distanceLabel(entry.route.distance) + ' straight line' :
+      minutes + ' min ' + TRAVEL[entry.route.travelMode].pace;
+    const cleanliness = restroomCleanlinessLabel(entry);
+    return '<li value="' + (index + 1) + '"><button type="button" class="restroom-pick" data-map-action="pick" data-pick-id="' +
+      escapeHTML(entry.place.id) + '"><strong>' + escapeHTML(entry.place.name) + '</strong><span>' +
+      (cleanliness ? cleanliness + ' · ' : '') + travel + '</span></button></li>';
+  }).filter(Boolean);
+  return picks.length ? '<section class="restroom-picks" aria-label="More restroom picks"><h2>More restroom picks</h2>' +
+    '<ol>' + picks.join('') + '</ol></section>' : '';
 }
 
 function renderMapDock(entry) {
@@ -487,6 +571,7 @@ function renderMapDock(entry) {
   const mode = minutes === null ? 'straight line' : state.mode === 'sample' ? 'sample ' + travelMode : travelMode;
   const access = amenity.access === 'public' && amenity.fee === 'free'
     ? 'Free · No purchase needed' : feeLabel(amenity) + ' · ' + ACCESS[amenity.access];
+  const cleanliness = state.category === 'restroom' ? restroomCleanlinessLabel(entry) : '';
   const outage = state.category === 'refill' && entry.summary.condition === 'out-of-order'
     ? '<span class="dock-outage">Reported out of order</span>' : '';
   const canOpenExternal = state.mode === 'live' || travelMode === 'drive';
@@ -501,12 +586,13 @@ function renderMapDock(entry) {
     '</span></div><div class="dock-place"><span class="dock-label">' +
     (isTop ? (state.routesPending ? 'Checking routes' : 'Recommended') : 'Selected stop') +
     '</span><strong>' + escapeHTML(place.name) + '</strong><span class="dock-access">' + escapeHTML(access) +
-    '</span>' + outage + '</div>' + action + '</div><div class="dock-links">' + selector + '<button class="dock-secondary" type="button" ' +
-    'data-map-action="reviews">Reviews' + (entry.summary.count ? ' (' + entry.summary.count + ')' : '') +
+    '</span>' + (cleanliness ? '<span class="dock-access">' + cleanliness + '</span>' : '') +
+    outage + '</div>' + action + '</div><div class="dock-links">' + selector + '<button class="dock-secondary" type="button" ' +
+    'data-map-action="reviews">Reviews' + (state.category !== 'restroom' && entry.summary.count ? ' (' + entry.summary.count + ')' : '') +
     '</button>' + alternatives +
     '<button class="dock-secondary why-button" type="button" data-map-action="why" aria-label="Why this stop" title="Why this stop">' +
-    icons.info + '<span>Why this stop</span></button></div>';
-  if (focusedAction) {
+    icons.info + '<span>Why this stop</span></button></div>' + renderRestroomPicks(entry);
+  if (focusedAction && focusedAction !== 'pick') {
     mapDock.querySelector('[data-map-action="' + focusedAction + '"]')?.focus({ preventScroll: true });
   }
 }
@@ -593,7 +679,7 @@ function selectPlace(id, userSelected, from) {
 }
 
 function changeControls(button, group, active) {
-  for (const item of group.querySelectorAll('button')) {
+  for (const item of group.querySelectorAll('button[aria-pressed]')) {
     const selected = item === button ? active : item.getAttribute('aria-pressed') === 'true';
     item.classList.toggle('active', selected);
     item.setAttribute('aria-pressed', String(selected));
@@ -612,6 +698,18 @@ $('category-tabs').addEventListener('click', event => {
 });
 
 document.querySelector('.filters').addEventListener('click', event => {
+  const info = event.target.closest('[data-filter-info]');
+  if (info) {
+    const showHelp = info.getAttribute('aria-expanded') !== 'true';
+    for (const trigger of event.currentTarget.querySelectorAll('[data-filter-info]')) {
+      trigger.setAttribute('aria-expanded', String(showHelp && trigger === info));
+    }
+    const help = $('filter-help');
+    help.textContent = showHelp ? FILTER_HELP[info.dataset.filterInfo] : '';
+    help.hidden = !showHelp;
+    return;
+  }
+
   const button = event.target.closest('[data-filter]');
   if (!button) return;
   const key = button.dataset.filter;
@@ -658,6 +756,10 @@ mapDock.addEventListener('click', event => {
       state.includeUnknownFees = true;
       refresh();
       document.querySelector('[data-filter="free"]').focus({ preventScroll: true });
+      break;
+    case 'pick':
+      selectPlace(button.dataset.pickId, true, 'picks');
+      reveal(mapDock.querySelector('[data-map-action="walk"]'));
       break;
   }
 });
@@ -778,6 +880,7 @@ feedbackForm.addEventListener('submit', async event => {
     const result = await postAPI('/api/reports', payload);
     if (!result.report) throw new Error('The feedback service returned an unexpected response.');
     feedbackDialog.close();
+    if (payload.category === 'restroom' && restroomRatingsRequest?.placeId === payload.placeId) clearRestroomRatings();
     state.manualSelection = payload.placeId;
     setStatus('Feedback saved.');
     await refresh({ preserveSelection: true });

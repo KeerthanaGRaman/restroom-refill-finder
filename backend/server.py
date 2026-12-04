@@ -71,6 +71,16 @@ class SqliteStore:
                 output.extend(json.loads(row[0]) for row in rows)
         return output
 
+    def restroom_reviews(self, place_id):
+        with closing(self.connect()) as db:
+            rows = db.execute("""
+                SELECT payload FROM reports
+                WHERE place_id = ? AND json_extract(payload, '$.category') = 'restroom'
+                ORDER BY created_at DESC, id DESC
+            """, (place_id,))
+            for (payload,) in rows:
+                yield json.loads(payload)
+
     def write_report(self, report, expiry):
         with closing(self.connect()) as db, db:
             db.execute("""

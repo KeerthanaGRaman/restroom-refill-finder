@@ -1,6 +1,34 @@
 # Restroom & Refill Finder
 
-Find a restroom, a water bottle refill, or a potential quiet spot near downtown Las Vegas. Choose walking or driving directions to the selected stop. Access and price are shown for the selected amenity. “Free, no purchase” requires both public access and a confirmed lack of a fee.
+[Try the live Finder](https://main.d2gfyjw0jgu18q.amplifyapp.com/) · [View the source](https://github.com/KeerthanaGRaman/restroom-refill-finder)
+
+## What I built
+
+When you need a restroom, a bottle refill, or a quiet spot in an unfamiliar city, a nearby pin leaves practical questions about access and cost. The Finder answers those questions and gives you a route. It checks access and price for each amenity, so a café with a customers-only restroom can still appear for a free public bottle refill. For restrooms, it ranks nearby picks by recent cleanliness and shows timestamped community ratings.
+
+## How I built it
+
+- **OpenStreetMap and Valhalla** supply nearby amenities and walking or driving directions. The Las Vegas sample shows the access rules with no location permission required.
+- **AWS Amplify Hosting** serves the mobile web app. **AWS Lambda** validates feedback and serves the recommendation API. **Amazon DynamoDB** keeps timestamped reports available across devices.
+- **Amazon Bedrock with Nova Micro** orders a short explanation using known route, access, fee, and review facts. The app still shows those facts if the model call fails. **AWS CloudFormation** provisions the deployment.
+
+## What I would build next
+
+I would let venues and community partners confirm access and prices, then show when they were last verified. That would help someone decide whether a free, accessible stop is worth the walk.
+
+## Screenshots
+
+**Choose a restroom.** The free-access filter and cleanliness-ranked picks are visible together.
+
+![Mobile Finder with cleanliness-ranked restroom picks and the Free, no purchase filter](docs/screenshots/restroom-picks.jpg)
+
+**Check the feedback.** The live review includes its star rating and visit timestamp.
+
+![The live Finder showing a star-rating summary, cleanliness and felt safety, and a dated review](docs/screenshots/timestamped-review.jpg)
+
+**Get there.** The public bottle refill at Fremont Coffee Counter has a map route and walking steps.
+
+![Mobile Finder showing the free Fremont Coffee Counter bottle refill and its walking directions](docs/screenshots/free-refill-route.jpg)
 
 ## Run locally
 

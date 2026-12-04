@@ -51,9 +51,16 @@
             <button type="button" class="category-tab" aria-pressed="false" data-category="quiet"><span data-icon="quiet"></span> Quiet spot</button>
           </div>
           <div class="filters" role="group" aria-label="Place filters">
-            <button type="button" class="filter-button active" data-filter="public" aria-pressed="true"><span data-icon="check"></span> Public access</button>
-            <button type="button" class="filter-button" data-filter="free" aria-pressed="false">Free, no purchase</button>
+            <div class="filter-with-info">
+              <button type="button" class="filter-button active" data-filter="public" aria-pressed="true">Public access</button>
+              <button type="button" class="filter-info" data-filter-info="public" aria-label="About Public access" aria-expanded="false" aria-controls="filter-help"><span data-icon="info"></span></button>
+            </div>
+            <div class="filter-with-info">
+              <button type="button" class="filter-button" data-filter="free" aria-pressed="false">Free, no purchase</button>
+              <button type="button" class="filter-info" data-filter-info="free" aria-label="About Free, no purchase" aria-expanded="false" aria-controls="filter-help"><span data-icon="info"></span></button>
+            </div>
             <button type="button" class="filter-button" data-filter="wheelchair" aria-pressed="false"><span data-icon="wheelchair"></span> Wheelchair access</button>
+            <p class="filter-help" id="filter-help" role="status" hidden></p>
           </div>
           <button class="filter-button" type="button" id="remove-unknown-fees" hidden>Unknown fees included <span data-icon="close"></span></button>
         </section>
@@ -72,7 +79,7 @@
     <details class="demo-controls information"><summary>About Pitstop</summary>
     <details class="demo-controls ranking-details">
       <summary>How places are ranked</summary>
-      <p>After filtering, we calculate routes to the five closest matches. Travel time leads, with recent restroom cleanliness and felt-safety ratings adjusting the score by up to 39 seconds. Unrated restrooms receive no adjustment. Recent refill and quiet-spot reports also affect the order.</p>
+      <p>We look at the five closest matches. Restrooms with recent ratings are ranked by cleanliness, then by travel time. Unrated restrooms follow. Travel time and visitor reports guide water refill and quiet spot picks.</p>
     </details>
     <details class="demo-controls">
       <summary>Demo controls</summary>

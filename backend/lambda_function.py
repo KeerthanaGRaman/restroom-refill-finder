@@ -232,8 +232,31 @@ def rate_key(ip, scope, window, salt):
     return f"rate#{scope}#{window}#{digest}"
 
 
+def summarize_restroom_ratings(reports):
+    count = cleanliness = safety = 0
+    recent = []
+    for report in reports:
+        count += 1
+        cleanliness += report["cleanliness"]
+        safety += report["safety"]
+        if len(recent) < 5:
+            recent.append(report)
+    return {
+        "count": count,
+        "average": (cleanliness + safety) / (2 * count) if count else None,
+        "cleanliness": cleanliness / count if count else None,
+        "safety": safety / count if count else None,
+        "reviews": recent,
+    }
+
+
 def dispatch(method, path, query, body, client_ip, store, salt, model_mode):
     now = time.time()
+    if path == "/api/restroom-ratings" and method == "GET":
+        place_ids = parse_qs(query, keep_blank_values=True).get("placeId", [])
+        if len(place_ids) != 1 or not PLACE_ID.fullmatch(place_ids[0]):
+            raise ApiError(400, "Provide one valid place ID.")
+        return 200, summarize_restroom_ratings(store.restroom_reviews(place_ids[0]))
     if path == "/api/reports" and method == "GET":
         place_ids = parse_qs(query, keep_blank_values=True).get("placeId", [])
         if len(place_ids) > 50 or any(not PLACE_ID.fullmatch(place) for place in place_ids):
@@ -262,7 +285,7 @@ def dispatch(method, path, query, body, client_ip, store, salt, model_mode):
             "explanation": explain_facts(facts, order or facts),
             "source": "bedrock" if order else "fallback",
         }
-    if path in {"/api/reports", "/api/recommendation"}:
+    if path in {"/api/reports", "/api/restroom-ratings", "/api/recommendation"}:
         raise ApiError(405, "Method not allowed.")
     raise ApiError(404, "Endpoint not found.")
 
@@ -291,6 +314,25 @@ class DynamoStore:
             return [self.report_item(item["report"]) for item in items]
 
         return [report for place in place_ids for report in read_place(place)]
+
+    def restroom_reviews(self, place_id):
+        from boto3.dynamodb.conditions import Attr, Key
+
+        request = {
+            "KeyConditionExpression": Key("pk").eq(f"place#{place_id}") & Key("sk").begins_with("report#"),
+            "FilterExpression": Attr("report.category").eq("restroom"),
+            "ProjectionExpression": "#report",
+            "ExpressionAttributeNames": {"#report": "report"},
+            "ScanIndexForward": False,
+            "ConsistentRead": True,
+        }
+        while True:
+            page = self.table.query(**request)
+            for item in page["Items"]:
+                yield self.report_item(item["report"])
+            if "LastEvaluatedKey" not in page:
+                return
+            request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     @staticmethod
     def report_item(report):
