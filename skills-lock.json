@@ -1,0 +1,45 @@
+{
+  "skills": {
+    "amazon-bedrock": {
+      "commit": "9d73ee00b7cbafd2c336571788ca88a7b8455e17",
+      "computedHash": "7729b006421cd9fcb0758fd1266a603edfc1ed8bb843c713f01d4ef2b5169eb2",
+      "installMode": "copy",
+      "skillPath": "skills/core-skills/amazon-bedrock/SKILL.md",
+      "source": "aws/agent-toolkit-for-aws",
+      "sourceType": "github"
+    },
+    "aws-amplify": {
+      "commit": "9d73ee00b7cbafd2c336571788ca88a7b8455e17",
+      "computedHash": "9c1285cd0de29114220a0c0dac985a6b5312318e3c0eedc76362e9dc95e63787",
+      "installMode": "copy",
+      "skillPath": "skills/core-skills/aws-amplify/SKILL.md",
+      "source": "aws/agent-toolkit-for-aws",
+      "sourceType": "github"
+    },
+    "aws-auth": {
+      "commit": "9d73ee00b7cbafd2c336571788ca88a7b8455e17",
+      "computedHash": "e6a1bd9d2084dd84ae24410c6cf3733ecb8e64cc97d651a715dccf389d648efe",
+      "installMode": "copy",
+      "skillPath": "skills/core-skills/aws-auth/SKILL.md",
+      "source": "aws/agent-toolkit-for-aws",
+      "sourceType": "github"
+    },
+    "aws-deployment": {
+      "commit": "9d73ee00b7cbafd2c336571788ca88a7b8455e17",
+      "computedHash": "298db824a30a46ce3f06c66a9d7d7af66336df79f67c75bca6dfee303ac71a15",
+      "installMode": "copy",
+      "skillPath": "skills/core-skills/aws-deployment/SKILL.md",
+      "source": "aws/agent-toolkit-for-aws",
+      "sourceType": "github"
+    },
+    "aws-serverless": {
+      "commit": "9d73ee00b7cbafd2c336571788ca88a7b8455e17",
+      "computedHash": "22a61ffaac9f88d6e389599c02d97343aaf8f97c12bbc96563fb552e5ad2d9f3",
+      "installMode": "copy",
+      "skillPath": "skills/core-skills/aws-serverless/SKILL.md",
+      "source": "aws/agent-toolkit-for-aws",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,10 @@
+/backend/.env.local
+/node_modules/
+**/node_modules/
+/frontend/dist/
+/.aws-build/
+/.local/
+__pycache__/
+*.py[cod]
+/.agents/skills/
+.DS_Store

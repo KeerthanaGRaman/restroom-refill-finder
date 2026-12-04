@@ -1,0 +1,157 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Restroom & Refill Finder public hosting, reports, and recommendations",
+  "Parameters": {
+    "RateLimitSalt": {"Type": "String", "NoEcho": true, "AllowedPattern": "[a-f0-9]{64}"}
+  },
+  "Resources": {
+    "HostingApp": {
+      "Type": "AWS::Amplify::App",
+      "Properties": {
+        "Name": {"Ref": "AWS::StackName"},
+        "Description": "Restroom & Refill Finder",
+        "Platform": "WEB"
+      }
+    },
+    "HostingBranch": {
+      "Type": "AWS::Amplify::Branch",
+      "Properties": {
+        "AppId": {"Fn::GetAtt": ["HostingApp", "AppId"]},
+        "BranchName": "main",
+        "Stage": "PRODUCTION",
+        "EnableAutoBuild": false
+      }
+    },
+    "Reports": {
+      "Type": "AWS::DynamoDB::Table",
+      "DeletionPolicy": "RetainExceptOnCreate",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {"AttributeName": "pk", "AttributeType": "S"},
+          {"AttributeName": "sk", "AttributeType": "S"}
+        ],
+        "KeySchema": [
+          {"AttributeName": "pk", "KeyType": "HASH"},
+          {"AttributeName": "sk", "KeyType": "RANGE"}
+        ],
+        "TimeToLiveSpecification": {"AttributeName": "ttl", "Enabled": true}
+      }
+    },
+    "ApiLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {"Fn::Sub": "/aws/lambda/${AWS::StackName}-api"},
+        "RetentionInDays": 7
+      }
+    },
+    "ApiRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{
+            "Effect": "Allow",
+            "Principal": {"Service": "lambda.amazonaws.com"},
+            "Action": "sts:AssumeRole"
+          }]
+        },
+        "Policies": [{
+          "PolicyName": "FinderApi",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+                "Resource": {"Fn::GetAtt": ["ApiLogs", "Arn"]}
+              },
+              {
+                "Effect": "Allow",
+                "Action": ["dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem"],
+                "Resource": {"Fn::GetAtt": ["Reports", "Arn"]}
+              },
+              {
+                "Effect": "Allow",
+                "Action": "bedrock:InvokeModel",
+                "Resource": {"Fn::Sub": "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-micro-v1:0"}
+              },
+              {
+                "Effect": "Allow",
+                "Action": "bedrock:InvokeModel",
+                "Resource": [
+                  {"Fn::Sub": "arn:${AWS::Partition}:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0"},
+                  {"Fn::Sub": "arn:${AWS::Partition}:bedrock:us-east-2::foundation-model/amazon.nova-micro-v1:0"},
+                  {"Fn::Sub": "arn:${AWS::Partition}:bedrock:us-west-2::foundation-model/amazon.nova-micro-v1:0"}
+                ],
+                "Condition": {
+                  "ArnEquals": {
+                    "bedrock:InferenceProfileArn": {"Fn::Sub": "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-micro-v1:0"}
+                  }
+                }
+              }
+            ]
+          }
+        }]
+      }
+    },
+    "Api": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {"Fn::Sub": "${AWS::StackName}-api"},
+        "Runtime": "python3.13",
+        "Handler": "index.lambda_handler",
+        "Role": {"Fn::GetAtt": ["ApiRole", "Arn"]},
+        "MemorySize": 256,
+        "Timeout": 8,
+        "Code": {"ZipFile": ""},
+        "Environment": {
+          "Variables": {
+            "TABLE_NAME": {"Ref": "Reports"},
+            "BEDROCK_MODEL_ID": "us.amazon.nova-micro-v1:0",
+            "RATE_LIMIT_SALT": {"Ref": "RateLimitSalt"}
+          }
+        }
+      }
+    },
+    "ApiUrl": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "TargetFunctionArn": {"Fn::GetAtt": ["Api", "Arn"]},
+        "AuthType": "NONE",
+        "Cors": {
+          "AllowOrigins": [{"Fn::Sub": "https://main.${HostingApp.DefaultDomain}"}],
+          "AllowMethods": ["GET", "POST"],
+          "AllowHeaders": ["content-type"],
+          "ExposeHeaders": ["retry-after"],
+          "MaxAge": 600
+        }
+      }
+    },
+    "InvokePublicUrl": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {"Ref": "Api"},
+        "Action": "lambda:InvokeFunctionUrl",
+        "Principal": "*",
+        "FunctionUrlAuthType": "NONE"
+      }
+    },
+    "InvokeViaPublicUrl": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {"Ref": "Api"},
+        "Action": "lambda:InvokeFunction",
+        "Principal": "*",
+        "InvokedViaFunctionUrl": true
+      }
+    }
+  },
+  "Outputs": {
+    "AppId": {"Value": {"Fn::GetAtt": ["HostingApp", "AppId"]}},
+    "WebsiteUrl": {"Value": {"Fn::Sub": "https://main.${HostingApp.DefaultDomain}"}},
+    "ApiUrl": {"Value": {"Fn::GetAtt": ["ApiUrl", "FunctionUrl"]}},
+    "ReportsTable": {"Value": {"Ref": "Reports"}}
+  }
+}
